@@ -1,4 +1,5 @@
 const MODEL = 'microsoft/mai-voice-2.1-flash';
+const DEFAULT_WORKER_URL = 'https://tts-pollinations-api.b4rjxr9lk.workers.dev';
 const scriptInput = document.querySelector('#script');
 const workerUrlInput = document.querySelector('#workerUrl');
 const voiceInput = document.querySelector('#voice');
@@ -13,7 +14,7 @@ const downloadLink = document.querySelector('#downloadLink');
 const audioInfo = document.querySelector('#audioInfo');
 let currentAudioUrl = null;
 
-workerUrlInput.value = localStorage.getItem('ttsWorkerUrl') || '';
+workerUrlInput.value = localStorage.getItem('ttsWorkerUrl') ?? DEFAULT_WORKER_URL;
 
 function speechEndpoint() {
   const workerUrl = workerUrlInput.value.trim();
