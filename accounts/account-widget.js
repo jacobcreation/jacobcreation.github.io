@@ -28,9 +28,6 @@
 	let changeWaiters = [];
 	let scoreBridgeInstalled = false;
 	let originalSetItem = null;
-	let localDataSyncInstalled = false;
-	let localDataSyncRecords = [];
-	const localDataSyncTimers = new Map();
 	const lastAutoScores = new Map();
 
 	const accountsApi = {
@@ -159,75 +156,6 @@
 			if (!app || !chat) throw new Error('A valid app id and chat id are required.');
 			return request(`/api/chats/${encodeURIComponent(app)}/${encodeURIComponent(chat)}`, { method: 'DELETE', auth: true });
 		},
-		async listData(appId) {
-			if (!state.user) await accountsApi.requireSignIn();
-			const app = cleanGameId(appId);
-			if (!app) throw new Error('A valid app id is required.');
-			const data = await request(`/api/data/${encodeURIComponent(app)}`, { method: 'GET', auth: true });
-			return data.records || [];
-		},
-		async getData(appId, key) {
-			if (!state.user) await accountsApi.requireSignIn();
-			const app = cleanGameId(appId);
-			const dataKey = cleanDataKey(key);
-			if (!app || !dataKey) throw new Error('A valid app id and data key are required.');
-			const data = await request(`/api/data/${encodeURIComponent(app)}/${encodeURIComponent(dataKey)}`, { method: 'GET', auth: true });
-			return data.record || null;
-		},
-		async setData(appId, key, value, details = {}) {
-			if (!state.user) await accountsApi.requireSignIn();
-			const app = cleanGameId(appId);
-			const dataKey = cleanDataKey(key);
-			if (!app || !dataKey) throw new Error('A valid app id and data key are required.');
-			const body = { value };
-			if (details.label) body.label = details.label;
-			if (details.meta) body.meta = details.meta;
-			const data = await request(`/api/data/${encodeURIComponent(app)}/${encodeURIComponent(dataKey)}`, {
-				method: 'PUT',
-				auth: true,
-				body,
-			});
-			return data.record || null;
-		},
-		async deleteData(appId, key) {
-			if (!state.user) await accountsApi.requireSignIn();
-			const app = cleanGameId(appId);
-			const dataKey = cleanDataKey(key);
-			if (!app || !dataKey) throw new Error('A valid app id and data key are required.');
-			return request(`/api/data/${encodeURIComponent(app)}/${encodeURIComponent(dataKey)}`, { method: 'DELETE', auth: true });
-		},
-		async syncLocalStorage(appId, key, localStorageKey, options = {}) {
-			const app = cleanGameId(appId || currentGameId());
-			const dataKey = cleanDataKey(key || localStorageKey);
-			if (!app || !dataKey || !localStorageKey) throw new Error('A valid app id, data key, and localStorage key are required.');
-			let localValue = null;
-			try {
-				localValue = JSON.parse(localStorage.getItem(localStorageKey) || 'null');
-			} catch (error) {
-				localValue = localStorage.getItem(localStorageKey);
-			}
-
-			let remote = null;
-			try {
-				remote = await accountsApi.getData(app, dataKey);
-			} catch (error) {
-				if (!/not found/i.test(error.message || '')) throw error;
-			}
-
-			if (remote && shouldPreferRemote(remote, localValue, options)) {
-				writeLocalStorageValue(localStorageKey, remote.value);
-				window.dispatchEvent(new CustomEvent('jacob-account-storage-sync', { detail: { app, key: dataKey, value: remote.value } }));
-				return remote.value;
-			}
-
-			if (localValue !== null && localValue !== undefined) {
-				await accountsApi.setData(app, dataKey, localValue, {
-					label: options.label || dataKey,
-					meta: { source: 'localStorage', localStorageKey, ...(options.meta || {}) },
-				});
-			}
-			return localValue;
-		},
 		requireSignIn() {
 			if (state.user) return Promise.resolve(state.user);
 			state.open = true;
@@ -256,7 +184,6 @@
 		app = document.createElement('div');
 		root.append(styleElement(), app);
 		installLocalScoreBridge();
-		installLocalDataSync();
 		render();
 		refreshSession();
 	}
@@ -276,7 +203,6 @@
 			state.message = '';
 			notifyChange();
 			flushPendingScores();
-			syncConfiguredLocalData();
 			return state.user;
 		} catch (error) {
 			state.token = '';
@@ -386,7 +312,6 @@
 		localStorage.setItem(tokenKey, state.token);
 		notifyChange();
 		flushPendingScores();
-		syncConfiguredLocalData();
 	}
 
 	async function updateProfile(values) {
@@ -832,127 +757,6 @@
 			.replace(/[^a-z0-9_-]+/g, '-')
 			.replace(/^-+|-+$/g, '')
 			.slice(0, 80);
-	}
-
-	function cleanDataKey(value) {
-		return String(value || '')
-			.trim()
-			.toLowerCase()
-			.replace(/[^a-z0-9_-]+/g, '-')
-			.replace(/^-+|-+$/g, '')
-			.slice(0, 80);
-	}
-
-	function installLocalDataSync() {
-		localDataSyncRecords = parseLocalDataSyncRecords();
-		if (!localDataSyncRecords.length || localDataSyncInstalled || !window.localStorage) return;
-		localDataSyncInstalled = true;
-
-		window.addEventListener('storage', (event) => {
-			if (event.storageArea !== localStorage || !event.key) return;
-			queueLocalDataSync(event.key);
-		});
-
-		try {
-			const storagePrototype = Object.getPrototypeOf(localStorage);
-			const nativeSetItem = storagePrototype && storagePrototype.setItem ? storagePrototype.setItem : localStorage.setItem;
-			if (!originalSetItem) originalSetItem = nativeSetItem.bind(localStorage);
-			storagePrototype.setItem = function patchedDataSetItem(key, value) {
-				nativeSetItem.call(this, key, value);
-				if (this === localStorage) {
-					queueLocalDataSync(key);
-				}
-			};
-		} catch (error) {
-			// The storage event still covers cross-tab updates when prototype patching is unavailable.
-		}
-	}
-
-	function parseLocalDataSyncRecords() {
-		const raw = script && script.dataset ? script.dataset.accountSync : '';
-		if (!raw) return [];
-		return raw
-			.split('|')
-			.map((entry) => {
-				const [localKey, dataKey, label, prefer] = entry.split(':').map((part) => String(part || '').trim());
-				const cleanKey = cleanDataKey(dataKey || localKey);
-				if (!localKey || !cleanKey) return null;
-				return {
-					localKey,
-					dataKey: cleanKey,
-					label: label || cleanKey,
-					prefer: prefer === 'local' ? 'local' : 'remote',
-				};
-			})
-			.filter(Boolean)
-			.slice(0, 20);
-	}
-
-	async function syncConfiguredLocalData() {
-		if (!state.user || !state.token || !localDataSyncRecords.length) return;
-		for (const record of localDataSyncRecords) {
-			try {
-				await accountsApi.syncLocalStorage(currentGameId(), record.dataKey, record.localKey, {
-					label: record.label,
-					prefer: record.prefer,
-					meta: { auto: true },
-				});
-			} catch (error) {
-				console.warn('Could not sync account data', record.localKey, error);
-			}
-		}
-	}
-
-	function queueLocalDataSync(localKey) {
-		if (!state.user || !state.token || !localDataSyncRecords.length) return;
-		const record = localDataSyncRecords.find((item) => item.localKey === localKey);
-		if (!record) return;
-		clearTimeout(localDataSyncTimers.get(localKey));
-		localDataSyncTimers.set(
-			localKey,
-			setTimeout(async () => {
-				try {
-					const value = readLocalStorageValue(localKey);
-					if (value === null || value === undefined) return;
-					await accountsApi.setData(currentGameId(), record.dataKey, value, {
-						label: record.label,
-						meta: { source: 'localStorage', localStorageKey: localKey, auto: true },
-					});
-				} catch (error) {
-					console.warn('Could not save account data', localKey, error);
-				}
-			}, 1000),
-		);
-	}
-
-	function readLocalStorageValue(localKey) {
-		const raw = localStorage.getItem(localKey);
-		if (raw === null) return null;
-		try {
-			return JSON.parse(raw);
-		} catch (error) {
-			return raw;
-		}
-	}
-
-	function writeLocalStorageValue(localKey, value) {
-		const writer = originalSetItem || localStorage.setItem.bind(localStorage);
-		if (typeof value === 'string') {
-			writer(localKey, value);
-		} else {
-			writer(localKey, JSON.stringify(value));
-		}
-	}
-
-	function shouldPreferRemote(remote, localValue, options = {}) {
-		if (options.prefer === 'remote') return true;
-		if (options.prefer === 'local') return false;
-		const remoteUpdated = Date.parse(remote.updatedAt || '');
-		const localUpdated = Number(localValue && typeof localValue === 'object' ? localValue.updatedAt || localValue.lastUpdate || 0 : 0);
-		if (Number.isFinite(remoteUpdated) && Number.isFinite(localUpdated) && localUpdated > 0) {
-			return remoteUpdated > localUpdated;
-		}
-		return localValue === null || localValue === undefined;
 	}
 
 	function formatScore(score) {

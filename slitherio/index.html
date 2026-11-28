@@ -11,8 +11,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
 <link rel="stylesheet" href="styles.css">
-    <!-- Mobile Friendly -->
-    <link rel="stylesheet" href="/mobile-friendly.css">
 </head>
 <body>
 
@@ -49,7 +47,7 @@
 
 <script src="app.js"></script>
 
-<script>(()=> {const v=Date.now();document.write('<script src="/global-header.js?v='+v+'"></script>');})();</script>
+<script>(function(){const v=Date.now();document.write('<script src="/global-header.js?v='+v+'"><\/script>');})();</script>
     <script src="/accounts/account-widget.js" defer data-account-api="https://accounts-system.b4rjxr9lk.workers.dev"></script>
 </body>
 </html>

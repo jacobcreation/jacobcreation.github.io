@@ -216,7 +216,7 @@
             transform: none;
         }
 
-        /* Generated video display */
+        /* Meme display */
         .meme-area {
             background: var(--surface);
             border: 0.5px solid var(--border2);

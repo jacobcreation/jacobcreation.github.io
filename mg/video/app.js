@@ -1,34 +1,35 @@
         const WORKER_URL = 'https://meme-generator-video.b4rjxr9lk.workers.dev';
-        const VIDEO_MODEL = 'ltx-video';
         let currentUrl = '';
         let currentPrompt = '';
+        let currentEnhanced = '';
+        let currentModel = '';
 
         const spinnerMessages = [
-            'Rendering your video with Pixazo LTX...',
-            'Submitting the video job...',
-            'Generating video frames...',
-            'Refining motion and timing...',
-            'Preparing the final clip...',
-            'Almost ready...',
+            'Rendering the chaos... (may take 2-5 min 🐢)',
+            'Waiting in the free GPU queue... hang tight!',
+            'Asking the AI to move pixels... ⏳',
+            'Generating frames of gold... please hold',
+            'Training a tiny film crew... this takes a bit',
+            'Interpolating the funny... 🎬',
         ];
 
         function enhancePrompt(raw) {
             const styles = [
-                'short cinematic video', 'clean visual composition', 'smooth camera motion',
-                'natural subject movement', 'well lit scene', 'polished generated video'
+                'meme format video', 'viral video meme', 'absurdist humor clip',
+                'reaction video', 'relatable gif style', 'chaotic energy video'
             ];
             const vibes = [
-                'clear focal point', 'natural pacing', 'balanced mood',
-                'expressive motion', 'visually coherent style'
+                'extremely relatable animation', 'high energy motion', 'deadpan movement',
+                'ironic twist animation', 'wholesome chaotic motion'
             ];
             const moods = [
-                'cinematic lighting', 'steady animation',
-                'realistic motion', 'crisp details'
+                'funny exaggerated motion', 'hilarious timing',
+                'comedic animation', 'unexpected movement'
             ];
             const s = styles[Math.floor(Math.random() * styles.length)];
             const v = vibes[Math.floor(Math.random() * vibes.length)];
             const m = moods[Math.floor(Math.random() * moods.length)];
-            return `${raw}, ${s}, ${v}, ${m}, high quality video, smooth motion, refined visual style`;
+            return `${raw}, ${s}, ${v}, ${m}, high quality video, smooth motion, internet culture aesthetic`;
         }
 
         async function generate() {
@@ -84,6 +85,7 @@
 
             currentPrompt = rawPrompt;
             const enhanced = enhancePrompt(rawPrompt);
+            currentEnhanced = enhanced;
             const seed = Math.floor(Math.random() * 2147483647);
 
             try {
@@ -93,7 +95,7 @@
                     body: JSON.stringify({ 
                         prompt: enhanced,
                         seed: seed,
-                        model: VIDEO_MODEL,
+                        model: currentModel,
                     }),
                 });
 
@@ -108,10 +110,7 @@
                 }
                 if (!response.ok) {
                     const data = await response.json();
-                    const message = data.error || `Status ${response.status}`;
-                    const error = new Error(message);
-                    error.code = data.code || '';
-                    throw error;
+                    throw new Error(data.error || `Status ${response.status}`);
                 }
 
                 const blob = await response.blob();
@@ -128,7 +127,7 @@
                 console.error(err);
                 spinnerWrap.style.display = 'none';
                 placeholder.style.display = 'block';
-                errorMsg.textContent = `Error: ${err.message}`;
+                errorMsg.textContent = `⚠ Error: ${err.message}`;
                 errorMsg.style.display = 'block';
                 btn.disabled = false;
             }
@@ -138,7 +137,7 @@
             if (!currentUrl) return;
             const a = document.createElement('a');
             a.href = currentUrl;
-            a.download = 'video-' + Date.now() + '.mp4';
+            a.download = 'video-meme-' + Date.now() + '.mp4';
             a.target = '_blank';
             document.body.appendChild(a);
             a.click();
@@ -146,7 +145,7 @@
         }
 
         function sharePrompt() {
-            const shareText = `AI video prompt: "${currentPrompt}" — generated at ${window.location.href}`;
+            const shareText = `Check out this AI video meme: "${currentPrompt}" — generated at ${window.location.href}`;
             navigator.clipboard.writeText(shareText).then(() => {
                 const btn = document.getElementById('shareBtn');
                 const original = btn.textContent;

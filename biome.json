@@ -1,10 +1,11 @@
 {
-	"root": false,
-	"$schema": "https://biomejs.dev/schemas/2.4.14/schema.json",
+	"$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
 	"files": {
 		"maxSize": 104857600
 	},
-	"assist": { "actions": { "source": { "organizeImports": "on" } } },
+	"organizeImports": {
+		"enabled": true
+	},
 	"formatter": {
 		"enabled": true,
 		"indentStyle": "tab",

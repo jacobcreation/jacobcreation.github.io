@@ -2204,12 +2204,7 @@ async function isValidGgufBlob(blob) {
 	try {
 		const header = await blob.slice(0, 4).arrayBuffer();
 		const magic = new Uint8Array(header);
-		return (
-			magic[0] === 0x47 &&
-			magic[1] === 0x47 &&
-			magic[2] === 0x55 &&
-			magic[3] === 0x46
-		);
+		return magic[0] === 0x47 && magic[1] === 0x47 && magic[2] === 0x55 && magic[3] === 0x46;
 	} catch {
 		return false;
 	}

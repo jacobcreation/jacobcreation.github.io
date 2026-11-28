@@ -5,121 +5,6 @@ const WORKER_URL = "https://quiz-worker.b4rjxr9lk.workers.dev";
 const TOTAL_QUESTIONS = 10;
 const TIMER_SECONDS = 30;
 
-// The API is preferred, but the game should remain playable when the remote
-// Worker is unavailable (for example while offline or during a deployment).
-const OFFLINE_QUESTIONS = [
-	{
-		topic: "General Science",
-		question: "What force keeps planets in orbit around the Sun?",
-		options: ["Magnetism", "Gravity", "Friction", "Buoyancy"],
-		answer: "Gravity",
-		explanation:
-			"Gravity attracts planets toward the Sun and supplies the force that bends their paths into orbits.",
-	},
-	{
-		topic: "Physics",
-		question: "What is the SI unit of electrical resistance?",
-		options: ["Volt", "Ampere", "Ohm", "Watt"],
-		answer: "Ohm",
-		explanation:
-			"Electrical resistance is measured in ohms, represented by the symbol Ω.",
-	},
-	{
-		topic: "Chemistry",
-		question: "What is the chemical symbol for gold?",
-		options: ["Ag", "Gd", "Go", "Au"],
-		answer: "Au",
-		explanation: "Au comes from the Latin word aurum, meaning gold.",
-	},
-	{
-		topic: "Biology",
-		question: "Which organelle is commonly called the powerhouse of the cell?",
-		options: ["Nucleus", "Ribosome", "Mitochondrion", "Cell wall"],
-		answer: "Mitochondrion",
-		explanation:
-			"Mitochondria produce most of a cell's usable energy in the form of ATP.",
-	},
-	{
-		topic: "Earth Science",
-		question: "What is the hard outer layer of Earth called?",
-		options: ["Mantle", "Crust", "Outer core", "Lithosphere"],
-		answer: "Crust",
-		explanation: "The crust is Earth's thin, solid outermost rock layer.",
-	},
-	{
-		topic: "Computers & Tech",
-		question: "What does CPU stand for?",
-		options: [
-			"Central Processing Unit",
-			"Computer Power Utility",
-			"Core Program User",
-			"Central Program Upload",
-		],
-		answer: "Central Processing Unit",
-		explanation:
-			"The CPU executes instructions and performs the core calculations of a computer.",
-	},
-	{
-		topic: "Astronomy",
-		question: "Which planet is known for its prominent ring system?",
-		options: ["Mars", "Venus", "Saturn", "Mercury"],
-		answer: "Saturn",
-		explanation:
-			"Saturn's bright, extensive rings are made mostly of ice and rocky particles.",
-	},
-	{
-		topic: "History",
-		question: "Which ancient civilization built Machu Picchu?",
-		options: ["Maya", "Roman", "Inca", "Persian"],
-		answer: "Inca",
-		explanation:
-			"Machu Picchu was built by the Inca in the Andes of present-day Peru.",
-	},
-	{
-		topic: "Geography",
-		question: "What is the largest ocean on Earth?",
-		options: [
-			"Atlantic Ocean",
-			"Indian Ocean",
-			"Arctic Ocean",
-			"Pacific Ocean",
-		],
-		answer: "Pacific Ocean",
-		explanation: "The Pacific Ocean covers more area than any other ocean.",
-	},
-	{
-		topic: "Mathematics",
-		question: "What is the value of π rounded to two decimal places?",
-		options: ["3.12", "3.14", "3.16", "3.41"],
-		answer: "3.14",
-		explanation: "Pi is approximately 3.14159, which rounds to 3.14.",
-	},
-	{
-		topic: "Music",
-		question: "How many lines are on a standard musical staff?",
-		options: ["Four", "Five", "Six", "Seven"],
-		answer: "Five",
-		explanation:
-			"Standard musical notation uses five horizontal lines and the spaces between them.",
-	},
-	{
-		topic: "Sports",
-		question: "How many players from one team are on the court in basketball?",
-		options: ["Four", "Five", "Six", "Seven"],
-		answer: "Five",
-		explanation:
-			"Each basketball team has five players on the court during play.",
-	},
-	{
-		topic: "Pop Culture",
-		question: "Which fictional detective lives at 221B Baker Street?",
-		options: ["Hercule Poirot", "Sherlock Holmes", "Nancy Drew", "Miss Marple"],
-		answer: "Sherlock Holmes",
-		explanation:
-			"221B Baker Street is the famous London address of Sherlock Holmes.",
-	},
-];
-
 const SUBJECTS = [
 	{
 		emoji: "🔬",
@@ -204,7 +89,6 @@ let timerInterval = null;
 let timeLeft = TIMER_SECONDS;
 let streak = 0;
 let questionsBuffer = [];
-let activeQuestionTotal = TOTAL_QUESTIONS;
 
 // ============================================================
 //  SCREEN ROUTER
@@ -232,13 +116,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 	document
 		.getElementById("select-subject-btn")
-		.addEventListener("click", () => {
-			// Start a fresh subject selection instead of keeping a previous
-			// Play Now/all-subjects selection hidden in the game state.
-			selectedSubjects = [];
-			renderSubjects();
-			showScreen("subject-screen");
-		});
+		.addEventListener("click", () => showScreen("subject-screen"));
 	document
 		.getElementById("leaderboard-btn")
 		.addEventListener("click", () => showScreen("leaderboard-screen"));
@@ -296,7 +174,6 @@ function renderSubjects() {
 		div.addEventListener("click", () => toggleSubject(div, subj.name));
 		list.appendChild(div);
 	});
-	document.getElementById("start-game-btn").disabled = selectedSubjects.length === 0;
 }
 
 function toggleSubject(el, name) {
@@ -323,18 +200,7 @@ function resetGame() {
 	difficulty = 1;
 	streak = 0;
 	questionsBuffer = [];
-	activeQuestionTotal = TOTAL_QUESTIONS;
 	stopTimer();
-}
-
-function uniqueQuestions(questions) {
-	const seen = new Set();
-	return questions.filter((question) => {
-		const key = typeof question?.question === "string" ? question.question.trim() : "";
-		if (!key || seen.has(key)) return false;
-		seen.add(key);
-		return true;
-	});
 }
 
 async function fetchAllQuestions() {
@@ -359,38 +225,22 @@ async function fetchAllQuestions() {
 		if (!res.ok || data.error) throw new Error(data.error || "Server error");
 
 		if (data.questions && Array.isArray(data.questions)) {
-			questionsBuffer = uniqueQuestions(data.questions);
+			questionsBuffer = data.questions;
 		} else if (data.question) {
 			// Fallback for single question response
-			questionsBuffer = uniqueQuestions([data]);
+			questionsBuffer = [data];
 		} else {
 			throw new Error("Invalid data from AI");
 		}
 
 		if (questionsBuffer.length === 0) throw new Error("No questions received");
-		activeQuestionTotal = Math.min(TOTAL_QUESTIONS, questionsBuffer.length);
 
 		// Start the first question
 		await loadNextQuestionFromBuffer();
 	} catch (err) {
-		console.warn("Question API unavailable; using offline question bank.", err);
-		questionsBuffer = getOfflineQuestions(TOTAL_QUESTIONS);
-		activeQuestionTotal = Math.min(TOTAL_QUESTIONS, questionsBuffer.length);
-		setLoadingState("Using offline question bank...", false);
-		await loadNextQuestionFromBuffer();
+		alert("Error loading questions: " + err.message + "\n\nReturning to home.");
+		showScreen("home-screen");
 	}
-}
-
-function getOfflineQuestions(count) {
-	const available = OFFLINE_QUESTIONS.filter(
-		(q) => !selectedSubjects.length || selectedSubjects.includes(q.topic),
-	);
-	const pool = (available.length ? available : OFFLINE_QUESTIONS).sort(
-		() => Math.random() - 0.5,
-	);
-	return pool.slice(0, Math.min(count, pool.length)).map((question) => ({
-		...question,
-	}));
 }
 
 async function loadNextQuestionFromBuffer() {
@@ -401,7 +251,7 @@ async function loadNextQuestionFromBuffer() {
 		renderQuestion(nextQ);
 	}
 	// If buffer exhausted but we still need more questions to reach TOTAL_QUESTIONS
-	else if (questionNumber < activeQuestionTotal) {
+	else if (questionNumber < TOTAL_QUESTIONS) {
 		showScreen("loading-screen");
 		setLoadingState("Fetching next question...", false);
 
@@ -434,27 +284,16 @@ async function loadNextQuestionFromBuffer() {
 				throw new Error("Invalid data from AI");
 			}
 
-			if (questionsBuffer.some((question) => question.question === newQ.question)) {
-				throw new Error("Duplicate question received");
-			}
 			questionsBuffer[questionNumber] = newQ;
-			activeQuestionTotal = Math.min(TOTAL_QUESTIONS, questionsBuffer.length);
 			addToHistory(newQ.question);
 			renderQuestion(newQ);
 		} catch (err) {
-			console.warn(
-				"Next question API unavailable; using offline question.",
-				err,
+			alert(
+				"Error loading next question: " +
+					err.message +
+					"\n\nShowing results so far.",
 			);
-			const newQ = getOfflineQuestions(1)[0];
-			if (!newQ) {
-				showResult();
-				return;
-			}
-			questionsBuffer[questionNumber] = newQ;
-			activeQuestionTotal = Math.min(TOTAL_QUESTIONS, questionsBuffer.length);
-			addToHistory(newQ.question);
-			renderQuestion(newQ);
+			showResult();
 		}
 	} else {
 		showResult();
@@ -479,7 +318,7 @@ function renderQuestion(data) {
 	updateProgress();
 
 	document.getElementById("q-counter").textContent =
-		`Question ${questionNumber}/${activeQuestionTotal}`;
+		`Question ${questionNumber}/${TOTAL_QUESTIONS}`;
 	document.getElementById("quiz-subject-tag").textContent =
 		selectedSubjects.length === 1 ? selectedSubjects[0] : "Mixed Subjects";
 	document.getElementById("quiz-question").textContent = data.question;
@@ -504,7 +343,7 @@ function renderQuestion(data) {
 }
 
 function updateProgress() {
-	const pct = ((questionNumber - 1) / activeQuestionTotal) * 100;
+	const pct = ((questionNumber - 1) / TOTAL_QUESTIONS) * 100;
 	document.getElementById("progress-fill").style.width = pct + "%";
 }
 
@@ -624,7 +463,7 @@ function showFeedback(isCorrect, correctAnswer, explanation) {
 //  NEXT QUESTION / END GAME
 // ============================================================
 async function nextQuestion() {
-	if (questionNumber >= activeQuestionTotal) {
+	if (questionNumber >= TOTAL_QUESTIONS) {
 		showResult();
 	} else {
 		// No loading screen needed if in buffer!
@@ -636,7 +475,7 @@ async function nextQuestion() {
 //  RESULT
 // ============================================================
 function showResult() {
-	const accuracy = Math.round((correctCount / activeQuestionTotal) * 100);
+	const accuracy = Math.round((correctCount / TOTAL_QUESTIONS) * 100);
 	const rank =
 		correctCount >= 9 ? "gold" : correctCount >= 6 ? "silver" : "bronze";
 	const badges = { gold: "🥇", silver: "🥈", bronze: "🥉" };
@@ -646,18 +485,16 @@ function showResult() {
 	document.getElementById("result-rank").textContent = labels[rank];
 	document.getElementById("result-rank").className = "result-rank " + rank;
 	document.getElementById("result-score").textContent =
-		`${correctCount}/${activeQuestionTotal}`;
+		`${correctCount}/${TOTAL_QUESTIONS}`;
 	document.getElementById("stat-accuracy").textContent = accuracy + "%";
 	document.getElementById("stat-correct").textContent = correctCount;
 	document.getElementById("stat-wrong").textContent =
-		activeQuestionTotal - correctCount;
+		TOTAL_QUESTIONS - correctCount;
 	document.getElementById("result-name-row").style.display = "flex";
 	document.getElementById("player-name-input").value = "";
 
 	if (rank === "gold") unlockAchievement("ach_gold");
-	if (activeQuestionTotal === TOTAL_QUESTIONS && correctCount === activeQuestionTotal) {
-		unlockAchievement("ach_perfect");
-	}
+	if (correctCount === TOTAL_QUESTIONS) unlockAchievement("ach_perfect");
 	trackGames();
 
 	showScreen("result-screen");

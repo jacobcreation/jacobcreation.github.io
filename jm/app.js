@@ -2,8 +2,7 @@
     // CONFIG
     // ============================
     const WORKER_ROUTE_URL = "https://protect.b4rjxr9lk.workers.dev/route";
-    // Geocoding uses the public Nominatim endpoint below. Keep provider keys
-    // out of frontend code because anything here is visible to every visitor.
+    const OPENCAGE_API_KEY = "3ff7094f176242cf915d8decfdda6766";
     const STORAGE_KEY = "jm_v2_state";
     const AUTO_ROUTE_MS = 25000;
     const QUICK_DESTINATIONS = [
@@ -19,18 +18,16 @@
         options: { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }
       },
       voyager: {
-        url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        options: { maxZoom: 19, attribution: "Tiles &copy; Esri &mdash; Source: Esri, DeLorme, NAVTEQ" }
+        url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+        options: { maxZoom: 20, attribution: "&copy; OpenStreetMap contributors &copy; CARTO" }
       },
       dark: {
-        url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
-        options: { maxZoom: 19, attribution: "Tiles &copy; Esri" }
+        url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+        options: { maxZoom: 20, attribution: "&copy; OpenStreetMap contributors &copy; CARTO" }
       },
       sat: {
         url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        // Esri returns a "Map data not available yet" placeholder beyond
-        // this imagery level. Scale the last real imagery instead.
-        options: { maxNativeZoom: 18, maxZoom: 18, attribution: "Tiles &copy; Esri" }
+        options: { maxZoom: 19, attribution: "Tiles &copy; Esri" }
       }
     };
 
@@ -40,7 +37,6 @@
     let map = null;
     let mapLayer = null;
     let userMarker = null;
-    let userAccuracyCircle = null;
     let lastPosition = null;
     let lastGPSUpdateAt = 0;
 
@@ -48,10 +44,6 @@
     let destinationMarker = null;
 
     let routeLine = null;
-    let activeRoutePath = null;
-    let activeRouteCoords = [];
-    let activeRouteCumulative = [];
-    let routeRequestInFlight = false;
     let routeMode = "normal";
     let autoRouteOn = false;
     let followOn = false;
@@ -76,15 +68,6 @@
     const routeTextEl = document.getElementById("routeText");
     const distanceTextEl = document.getElementById("distanceText");
     const clockTextEl = document.getElementById("clockText");
-    const navCardEl = document.getElementById("navCard");
-    const navModeEl = document.getElementById("navMode");
-    const navGpsEl = document.getElementById("navGps");
-    const maneuverIconEl = document.getElementById("maneuverIcon");
-    const instructionTextEl = document.getElementById("instructionText");
-    const etaTextEl = document.getElementById("etaText");
-    const remainingTextEl = document.getElementById("remainingText");
-    const arrivalTextEl = document.getElementById("arrivalText");
-    const startNavBtn = document.getElementById("startNavBtn");
 
     const panelEl = document.getElementById("panel");
     const panelToggle = document.getElementById("panelToggle");
@@ -165,33 +148,6 @@
       if (!Number.isFinite(meters)) return "-";
       if (meters < 1000) return `${Math.round(meters)} m`;
       return `${(meters / 1000).toFixed(1)} km`;
-    }
-
-    function formatDuration(ms) {
-      if (!Number.isFinite(ms) || ms < 0) return "--";
-      const minutes = Math.round(ms / 60000);
-      if (minutes < 1) return "<1 min";
-      if (minutes < 60) return `${minutes} min`;
-      const hours = Math.floor(minutes / 60);
-      return `${hours}h ${minutes % 60}m`;
-    }
-
-    function formatInstructionIcon(sign) {
-      const icons = {
-        "-7": "↩",
-        "-3": "↙",
-        "-2": "←",
-        "-1": "↖",
-        "0": "↑",
-        "1": "↗",
-        "2": "→",
-        "3": "↘",
-        "4": "✓",
-        "5": "↻",
-        "6": "↻",
-        "7": "↩"
-      };
-      return icons[String(sign)] || "↑";
     }
 
     function straightLineMeters(a, b) {
@@ -319,31 +275,31 @@
     // SEARCH + GEOCODE
     // ============================
     async function geocodeAddress(address) {
-      const url = new URL("https://nominatim.openstreetmap.org/search");
+      if (!OPENCAGE_API_KEY) return null;
+
+      const url = new URL("https://api.opencagedata.com/geocode/v1/json");
       url.searchParams.set("q", address);
+      url.searchParams.set("key", OPENCAGE_API_KEY);
       url.searchParams.set("limit", "1");
-      url.searchParams.set("format", "jsonv2");
-      url.searchParams.set("countrycodes", "ph");
-      url.searchParams.set("addressdetails", "0");
+      url.searchParams.set("no_annotations", "1");
+      url.searchParams.set("countrycode", "ph");
 
       if (lastPosition?.coords) {
         const { latitude, longitude } = lastPosition.coords;
         url.searchParams.set("proximity", `${latitude},${longitude}`);
       }
 
-      const res = await fetch(url.toString(), {
-        headers: { "Accept-Language": "en" }
-      });
+      const res = await fetch(url.toString());
       if (!res.ok) throw new Error("Geocoding failed: " + res.status);
 
       const data = await res.json();
-      const result = data?.[0];
-      if (!result?.lat || !result?.lon) return null;
+      const result = data?.results?.[0];
+      if (!result?.geometry) return null;
 
       return {
-        lat: Number(result.lat),
-        lng: Number(result.lon),
-        label: safeLabel(result.display_name || address)
+        lat: result.geometry.lat,
+        lng: result.geometry.lng,
+        label: safeLabel(result.formatted || address)
       };
     }
 
@@ -512,15 +468,7 @@
       destTextEl.innerHTML = `Destination: <b>${escapeHTML(displayName)}</b>`;
 
       if (!destinationMarker) {
-        destinationMarker = L.marker(destination, {
-          icon: L.divIcon({
-            className: "destination-marker",
-            html: '<span aria-hidden="true">➤</span>',
-            iconSize: [42, 42],
-            iconAnchor: [21, 38],
-            popupAnchor: [0, -34]
-          })
-        }).addTo(map);
+        destinationMarker = L.marker(destination).addTo(map);
       } else {
         destinationMarker.setLatLng(destination);
       }
@@ -535,10 +483,6 @@
         map.removeLayer(routeLine);
         routeLine = null;
       }
-      activeRoutePath = null;
-      activeRouteCoords = [];
-      activeRouteCumulative = [];
-      navCardEl.classList.add("hidden");
       routeTextEl.classList.add("hidden");
       setStatus("Route cleared.");
     }
@@ -705,25 +649,13 @@
       return coordinates;
     }
 
-    function drawRoute(coords, path = null) {
+    function drawRoute(coords) {
       if (routeLine) {
         map.removeLayer(routeLine);
         routeLine = null;
       }
 
       routeLine = L.polyline(coords, { weight: 7, opacity: 0.9, color: "#3ee2ff" }).addTo(map);
-      activeRoutePath = path;
-      activeRouteCoords = coords;
-      activeRouteCumulative = [0];
-      for (let i = 1; i < coords.length; i += 1) {
-        activeRouteCumulative.push(
-          activeRouteCumulative[i - 1] + map.distance(coords[i - 1], coords[i])
-        );
-      }
-      navCardEl.classList.remove("hidden");
-      navModeEl.textContent = `${routeMode === "forced" ? "FORCED" : routeMode.toUpperCase()} DIRECTIONS`;
-      startNavBtn.textContent = followOn ? "Navigation active" : "Start navigation";
-      updateLiveNavigation();
       map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
     }
 
@@ -735,55 +667,6 @@
       setStatus(label);
       routeTextEl.classList.remove("hidden");
       routeTextEl.textContent = `Distance: ${km} km | ETA: ${mins} min | Avg speed: ${avgKmh} km/h`;
-      updateLiveNavigation();
-    }
-
-    function updateLiveNavigation() {
-      if (!activeRoutePath || !activeRouteCoords.length || !lastPosition) return;
-
-      const position = [lastPosition.coords.latitude, lastPosition.coords.longitude];
-      let nearestIndex = 0;
-      let nearestDistance = Infinity;
-      activeRouteCoords.forEach((coord, index) => {
-        const distance = map.distance(position, coord);
-        if (distance < nearestDistance) {
-          nearestDistance = distance;
-          nearestIndex = index;
-        }
-      });
-
-      const totalRouteDistance = activeRouteCumulative.at(-1) || activeRoutePath.distance || 0;
-      const progress = totalRouteDistance > 0
-        ? Math.min(1, activeRouteCumulative[nearestIndex] / totalRouteDistance)
-        : 0;
-      const remainingDistance = Math.max(0, activeRoutePath.distance * (1 - progress));
-      const remainingTime = Math.max(0, activeRoutePath.time * (1 - progress));
-      const instructions = Array.isArray(activeRoutePath.instructions) ? activeRoutePath.instructions : [];
-      const instruction = instructions.find((item) => {
-        const endIndex = Array.isArray(item.interval) ? item.interval[1] : 0;
-        return endIndex > nearestIndex;
-      }) || instructions.at(-1);
-
-      if (nearestDistance > 180) {
-        maneuverIconEl.textContent = "!";
-        instructionTextEl.textContent = "Off route — updating your position...";
-        navGpsEl.textContent = `GPS ${formatDistanceMeters(nearestDistance)} away`;
-      } else if (instruction) {
-        maneuverIconEl.textContent = formatInstructionIcon(instruction.sign);
-        instructionTextEl.textContent = instruction.text || "Continue on route";
-        const endIndex = Array.isArray(instruction.interval) ? instruction.interval[1] : nearestIndex;
-        const nextPoint = activeRouteCoords[Math.min(endIndex, activeRouteCoords.length - 1)];
-        const nextDistance = nextPoint ? map.distance(position, nextPoint) : 0;
-        navGpsEl.textContent = nextDistance > 0 ? `${formatDistanceMeters(nextDistance)} to turn` : "GPS live";
-      } else {
-        maneuverIconEl.textContent = "↑";
-        instructionTextEl.textContent = "Follow the highlighted route";
-        navGpsEl.textContent = "GPS live";
-      }
-
-      etaTextEl.textContent = formatDuration(remainingTime);
-      remainingTextEl.textContent = formatDistanceMeters(remainingDistance);
-      arrivalTextEl.textContent = formatClock(new Date(Date.now() + remainingTime));
     }
 
     // ============================
@@ -841,7 +724,6 @@
 
       setStatus("Routing...");
       routeTextEl.classList.add("hidden");
-      routeRequestInFlight = true;
 
       try {
         const result = await getRouteFromWorkerByP1P2(start, dest, mode);
@@ -856,13 +738,11 @@
         const chosen = paths[chosenIndex] || paths[0];
         const coords = decodePolyline(chosen.points, 5);
 
-        drawRoute(coords, chosen);
+        drawRoute(coords);
         showRouteStats(chosen, mode === "highway" ? "Highway preferred route ready." : "Normal route ready.");
       } catch (err) {
         console.error(err);
         setStatus("Routing failed.");
-      } finally {
-        routeRequestInFlight = false;
       }
     }
 
@@ -881,7 +761,6 @@
 
       setStatus("Forcing highway route...");
       routeTextEl.classList.add("hidden");
-      routeRequestInFlight = true;
 
       const start = `${lastPosition.coords.latitude},${lastPosition.coords.longitude}`;
       const dest = `${destination.lat},${destination.lng}`;
@@ -898,15 +777,13 @@
             return;
           }
 
-          drawRoute(decodePolyline(path.points, 5), path);
+          drawRoute(decodePolyline(path.points, 5));
           showRouteStats(path, "Forced route with checkpoints ready.");
           return;
         } catch (err) {
           console.error(err);
           setStatus("Forced route failed.");
           return;
-        } finally {
-          routeRequestInFlight = false;
         }
       }
 
@@ -922,13 +799,11 @@
           return;
         }
 
-        drawRoute(decodePolyline(path.points, 5), path);
+        drawRoute(decodePolyline(path.points, 5));
         showRouteStats(path, "Forced highway route ready.");
       } catch (err) {
         console.error(err);
         setStatus("Forced route failed.");
-      } finally {
-        routeRequestInFlight = false;
       }
     }
 
@@ -945,7 +820,6 @@
 
       followBtn.textContent = `Follow: ${followOn ? "On" : "Off"}`;
       followBtn.classList.toggle("isActive", followOn);
-      startNavBtn.textContent = followOn ? "Navigation active" : "Start navigation";
 
       autoRouteBtn.textContent = `Auto Route: ${autoRouteOn ? "On" : "Off"}`;
       autoRouteBtn.classList.toggle("isActive", autoRouteOn);
@@ -982,18 +856,6 @@
       if (mapLayer) map.removeLayer(mapLayer);
       const cfg = TILE_CONFIGS[mode];
       mapLayer = L.tileLayer(cfg.url, cfg.options).addTo(map);
-      let fallbackUsed = false;
-      mapLayer.on("tileerror", () => {
-        if (mode === "osm" || fallbackUsed) return;
-        fallbackUsed = true;
-        if (mapLayer) map.removeLayer(mapLayer);
-        const fallback = TILE_CONFIGS.osm;
-        mapLayer = L.tileLayer(fallback.url, fallback.options).addTo(map);
-        tileMode = "osm";
-        tileSelect.value = "osm";
-        setStatus(`${mode === "sat" ? "Satellite" : "Map layer"} unavailable. Using OSM.`);
-        saveState();
-      });
 
       saveState();
     }
@@ -1004,34 +866,10 @@
     function initMap() {
       setStatus("Loading map...");
 
-      L.Icon.Default.mergeOptions({
-        iconRetinaUrl: "../vendor/leaflet/marker-icon-2x.png",
-        iconUrl: "../vendor/leaflet/marker-icon.png",
-        shadowUrl: "../vendor/leaflet/marker-shadow.png"
-      });
-
       map = L.map("map").setView([12.8797, 121.7740], 6);
       applyTileMode(tileMode);
 
-      userAccuracyCircle = L.circle([12.8797, 121.7740], {
-        radius: 0,
-        color: "#168cff",
-        weight: 1,
-        fillColor: "#168cff",
-        fillOpacity: 0.12,
-        interactive: false
-      });
-      const userCarIcon = L.divIcon({
-        className: "current-location-car-marker",
-        html: '<span role="img" aria-label="Your current location">🚕</span>',
-        iconSize: [40, 40],
-        iconAnchor: [20, 20],
-        popupAnchor: [0, -20]
-      });
-      userMarker = L.marker([12.8797, 121.7740], {
-        icon: userCarIcon,
-        zIndexOffset: 1000
-      }).bindPopup("You are here");
+      userMarker = L.marker([12.8797, 121.7740]).bindPopup("You are here");
 
       if (destination) {
         setDestination(destination.lat, destination.lng, destination._label || "Saved destination");
@@ -1079,19 +917,6 @@
         followOn = !followOn;
         setActiveRouteModeButtons();
         setStatus(`Follow mode ${followOn ? "enabled" : "disabled"}.`);
-      });
-
-      startNavBtn.addEventListener("click", () => {
-        followOn = true;
-        autoRouteOn = true;
-        setActiveRouteModeButtons();
-        startAutoRouteTimer();
-        if (activeRoutePath) {
-          updateLiveNavigation();
-          setStatus("Live navigation active.");
-        } else {
-          runCurrentModeRoute();
-        }
       });
 
       autoRouteBtn.addEventListener("click", () => {
@@ -1181,15 +1006,11 @@
           const { latitude, longitude, accuracy, speed } = pos.coords;
 
           if (!userMarker._map) {
-            userAccuracyCircle.addTo(map);
             userMarker.addTo(map);
             map.setView([latitude, longitude], 15);
           }
 
-          userAccuracyCircle.setLatLng([latitude, longitude]);
-          userAccuracyCircle.setRadius(Number.isFinite(accuracy) ? accuracy : 0);
           userMarker.setLatLng([latitude, longitude]);
-          userMarker.setZIndexOffset(1000);
 
           if (followOn) {
             map.setView([latitude, longitude], Math.max(map.getZoom(), 16), { animate: true });
@@ -1208,10 +1029,6 @@
           gpsBadgeEl.textContent = "GPS: live";
           setStatus("GPS live.");
           updateDistanceToDestination();
-          updateLiveNavigation();
-          if (destination && !activeRoutePath && !routeRequestInFlight) {
-            runCurrentModeRoute();
-          }
         },
         (err) => {
           const messages = {
