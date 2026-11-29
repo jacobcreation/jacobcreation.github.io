@@ -21,7 +21,6 @@
 		}
 	],
 	"vars": {
-		"DAILY_LIMIT": "15",
-		"PIXAZO_MODEL": "ltx-video"
+		"DAILY_LIMIT": "15"
 	}
 }

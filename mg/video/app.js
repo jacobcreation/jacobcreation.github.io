@@ -1,12 +1,13 @@
         const WORKER_URL = 'https://meme-generator-video.b4rjxr9lk.workers.dev';
+        const WORKER_STATUS_URL = `${WORKER_URL}/status`;
         let currentUrl = '';
         let currentPrompt = '';
         let currentEnhanced = '';
         let currentModel = '';
 
         const spinnerMessages = [
-            'Rendering the chaos... (may take 2-5 min 🐢)',
-            'Waiting in the free GPU queue... hang tight!',
+            'Rendering the chaos... (may take a few minutes 🐢)',
+            'Waiting in Agnes video queue... hang tight!',
             'Asking the AI to move pixels... ⏳',
             'Generating frames of gold... please hold',
             'Training a tiny film crew... this takes a bit',
@@ -113,7 +114,27 @@
                     throw new Error(data.error || `Status ${response.status}`);
                 }
 
-                const blob = await response.blob();
+                const job = await response.json();
+                if (!job.video_id) throw new Error(job.error || 'Agnes did not return a video job.');
+
+                let blob;
+                const startedAt = Date.now();
+                while (Date.now() - startedAt < 10 * 60 * 1000) {
+                    await new Promise(resolve => setTimeout(resolve, 5000));
+                    const statusResponse = await fetch(`${WORKER_STATUS_URL}?video_id=${encodeURIComponent(job.video_id)}`);
+                    const contentType = statusResponse.headers.get('Content-Type') || '';
+                    if (!statusResponse.ok) {
+                        const data = contentType.includes('application/json') ? await statusResponse.json() : {};
+                        throw new Error(data.error || `Status ${statusResponse.status}`);
+                    }
+                    if (contentType.includes('video/')) {
+                        blob = await statusResponse.blob();
+                        break;
+                    }
+                    const status = await statusResponse.json();
+                    if (status.status === 'failed') throw new Error(status.error || 'Agnes video generation failed.');
+                }
+                if (!blob) throw new Error('Agnes video generation is taking longer than expected. Please try again later.');
                 
                 if (currentUrl && currentUrl.startsWith('blob:')) {
                     URL.revokeObjectURL(currentUrl);
