@@ -16,6 +16,7 @@ const modelInput = document.querySelector("#model");
 const deviceInput = document.querySelector("#device");
 const deviceField = document.querySelector("#deviceField");
 const modelNote = document.querySelector("#modelNote");
+const prepareModelsButton = document.querySelector("#prepareModels");
 let currentAudioUrl = null;
 let localEngine = null;
 let loadedEngineKey = "";
@@ -69,7 +70,7 @@ function updateModelControls() {
 	const local = modelInput.value !== "mai";
 	deviceField.hidden = !local;
 	formatInput.disabled = local;
-	voiceInput.disabled = modelInput.value === "phonon";
+	voiceInput.disabled = modelInput.value === "phonon" && phononVoiceCatalog.length === 0;
 	if (modelInput.value === "mai") {
 		voiceInput.replaceChildren(...maiVoiceOptions.map(({ value, text }) => new Option(text, value)));
 	} else if (modelInput.value === "kokoro") {
@@ -77,17 +78,64 @@ function updateModelControls() {
 			...kokoroVoices.map(([id, name, language, gender]) => new Option(`${name} · ${language} · ${gender}`, id)),
 		);
 	} else {
-		voiceInput.replaceChildren(new Option("Loading English voices…", ""));
+		voiceInput.replaceChildren(
+			...(phononVoiceCatalog.length
+				? phononVoiceCatalog.map(
+						(voice) =>
+							new Option(
+								`${voice.name} · ${formatPhononLocale(voice.locale)} · ${capitalize(voice.gender)}`,
+								voice.name,
+							),
+					)
+				: [new Option("Select Phonon to load its English voices", "")]),
+		);
 	}
 	modelNote.textContent = MODEL_INFO[modelInput.value];
-	if (modelInput.value === "phonon") modelNote.textContent += " Phonon supports English only.";
-	if (modelInput.value === "kokoro") modelNote.textContent += " Your text stays in this browser.";
+	if (local) modelNote.textContent += " Model files are cached in this browser after download.";
 	localStorage.setItem("ttsModel", modelInput.value);
 }
 
 modelInput.addEventListener("change", updateModelControls);
 deviceInput.addEventListener("change", () => localStorage.setItem("ttsDevice", deviceInput.value));
 updateModelControls();
+
+prepareModelsButton.addEventListener("click", async () => {
+	const device = deviceInput.value;
+	const previousLabel = prepareModelsButton.textContent;
+	prepareModelsButton.disabled = true;
+	generateButton.disabled = true;
+	prepareModelsButton.textContent = "Preparing models…";
+	try {
+		if (device === "webgpu" && !navigator.gpu) {
+			throw new Error("WebGPU is not available in this browser. Select CPU or use a WebGPU-enabled browser.");
+		}
+		setStatus("Downloading Phonon 31M and its English voice catalog…");
+		await ensureOnDeviceEngine("phonon", device);
+		const preferredVoice =
+			phononVoiceCatalog.find(({ name }) => name === localStorage.getItem("ttsPhononVoice")) || phononVoiceCatalog[0];
+		if (preferredVoice) await registerPhononVoice(preferredVoice);
+
+		setStatus("Downloading Kokoro 82M and its English voices…");
+		await ensureOnDeviceEngine("kokoro", device);
+		if (localEngine?.dispose) await localEngine.dispose();
+		else if (localEngine?.close) await localEngine.close();
+		localEngine = null;
+		loadedEngineKey = "";
+		registeredPhononVoices.clear();
+		setStatus("Both models are cached in this browser for the selected backend.", "success");
+	} catch (error) {
+		setStatus(
+			error instanceof TypeError
+				? "Could not download the models. Check your connection and try again."
+				: error.message,
+			"error",
+		);
+	} finally {
+		prepareModelsButton.disabled = false;
+		generateButton.disabled = false;
+		prepareModelsButton.textContent = previousLabel;
+	}
+});
 
 function speechEndpoint() {
 	const workerUrl = workerUrlInput.value.trim();
@@ -216,62 +264,60 @@ generateButton.addEventListener("click", async () => {
 });
 
 async function generateOnDevice(model, input, device) {
-	const engineKey = `${model}:${device}`;
-	if (loadedEngineKey !== engineKey) {
-		if (localEngine?.dispose) localEngine.dispose();
-		if (localEngine?.close) localEngine.close();
-		localEngine = null;
-		loadedEngineKey = "";
-		registeredPhononVoices.clear();
-		try {
-			if (device === "webgpu" && !navigator.gpu)
-				throw new Error("WebGPU is not available in this browser. Select CPU or use a WebGPU-enabled browser.");
-			if (model === "phonon") {
-				setStatus("Loading Phonon 31M… model files are cached after the first download.");
-				const { PhononTTS } = await import("https://esm.sh/phonon-tts@0.7.0");
-				localEngine = await PhononTTS.load({ lang: "en", device });
-				setStatus("Loading Phonon English voice list…");
-				phononVoiceCatalog = await loadPhononVoiceCatalog();
-				voiceInput.replaceChildren(
-					...phononVoiceCatalog.map(
-						(voice) =>
-							new Option(
-								`${voice.name} · ${formatPhononLocale(voice.locale)} · ${capitalize(voice.gender)}`,
-								voice.name,
-							),
-					),
-				);
-				const savedVoice = localStorage.getItem("ttsPhononVoice");
-				if (phononVoiceCatalog.some((voice) => voice.name === savedVoice)) voiceInput.value = savedVoice;
-				voiceInput.disabled = false;
-			} else {
-				setStatus("Loading Kokoro 82M… model files are cached after the first download.");
-				const { KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js");
-				localEngine = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
-					dtype: device === "webgpu" ? "fp32" : "q8",
-					device: device === "webgpu" ? "webgpu" : "wasm",
-				});
-			}
-			loadedEngineKey = engineKey;
-		} catch (error) {
-			localEngine = null;
-			throw error;
-		}
-	}
+	await ensureOnDeviceEngine(model, device);
 	setStatus(
 		`Generating with ${model === "phonon" ? "Phonon 31M" : "Kokoro 82M"} on ${device === "webgpu" ? "WebGPU" : "CPU"}…`,
 	);
 	if (model === "phonon") {
 		const voice = phononVoiceCatalog.find(({ name }) => name === voiceInput.value);
 		if (!voice) throw new Error("Choose a Phonon voice before generating speech.");
-		if (!registeredPhononVoices.has(voice.name)) {
-			await localEngine.addVoice(voice.name, new URL(voice.filename, PHONON_VOICE_BASE_URL).toString());
-			registeredPhononVoices.add(voice.name);
-		}
+		await registerPhononVoice(voice);
 		return localEngine.synthWav(input, { voice: voice.name });
 	}
 	const audio = await localEngine.generate(input, { voice: voiceInput.value || "af_heart" });
 	return audio.toBlob();
+}
+
+async function ensureOnDeviceEngine(model, device) {
+	const engineKey = `${model}:${device}`;
+	if (loadedEngineKey === engineKey) return;
+	if (localEngine?.dispose) await localEngine.dispose();
+	else if (localEngine?.close) await localEngine.close();
+	localEngine = null;
+	loadedEngineKey = "";
+	registeredPhononVoices.clear();
+	try {
+		if (device === "webgpu" && !navigator.gpu)
+			throw new Error("WebGPU is not available in this browser. Select CPU or use a WebGPU-enabled browser.");
+		if (model === "phonon") {
+			setStatus("Loading Phonon 31M…");
+			const { PhononTTS } = await import("https://esm.sh/phonon-tts@0.7.0");
+			localEngine = await PhononTTS.load({ lang: "en", device });
+			setStatus("Loading Phonon English voice list…");
+			phononVoiceCatalog = await loadPhononVoiceCatalog();
+			updateModelControls();
+			const savedVoice = localStorage.getItem("ttsPhononVoice");
+			if (phononVoiceCatalog.some((voice) => voice.name === savedVoice)) voiceInput.value = savedVoice;
+		} else {
+			setStatus("Loading Kokoro 82M…");
+			const { KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js");
+			localEngine = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
+				dtype: device === "webgpu" ? "fp32" : "q8",
+				device: device === "webgpu" ? "webgpu" : "wasm",
+			});
+		}
+		loadedEngineKey = engineKey;
+	} catch (error) {
+		localEngine = null;
+		throw error;
+	}
+}
+
+async function registerPhononVoice(voice) {
+	if (!registeredPhononVoices.has(voice.name)) {
+		await localEngine.addVoice(voice.name, new URL(voice.filename, PHONON_VOICE_BASE_URL).toString());
+		registeredPhononVoices.add(voice.name);
+	}
 }
 
 async function loadPhononVoiceCatalog() {
