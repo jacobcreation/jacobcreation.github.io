@@ -160,26 +160,6 @@ select option {
 	display: none;
 }
 
-.prepare-button {
-	min-height: 38px;
-	margin: 0 0 18px;
-	padding: 8px 12px;
-	border: 1px solid var(--border-strong);
-	border-radius: 8px;
-	background: transparent;
-	color: var(--text);
-	font: 500 12px var(--font-body);
-	cursor: pointer;
-}
-.prepare-button:hover {
-	border-color: var(--accent);
-	color: var(--accent);
-}
-.prepare-button:disabled {
-	opacity: 0.5;
-	cursor: wait;
-}
-
 .script-box {
 	padding: 12px 14px 8px;
 	border: 0.5px solid var(--border-strong);
