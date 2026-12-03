@@ -30,7 +30,7 @@ const PHONON_VOICE_BASE_URL = PHONON_ASSET_ROOT;
 const MODEL_INFO = {
 	mai: "Cloud speech · English and Spanish voices · MP3, WAV, or Opus.",
 	phonon: "Runs on your device · 37 English voices · Model files are served from this site.",
-	kokoro: "Runs on your device · 28 English voices · Model files are served from this site.",
+	kokoro: "Runs on your device · 11 English voices · Model files are served from this site.",
 };
 const maiVoiceOptions = [...voiceInput.options].map(({ value, text }) => ({ value, text }));
 const kokoroVoices = [
