@@ -19,42 +19,46 @@ const modelNote = document.querySelector("#modelNote");
 let currentAudioUrl = null;
 let localEngine = null;
 let loadedEngineKey = "";
+let phononVoiceCatalog = [];
+const registeredPhononVoices = new Set();
+const PHONON_VOICE_CATALOG_URL = "https://huggingface.co/gradium/phonon-voices/resolve/main/voices.jsonl";
+const PHONON_VOICE_BASE_URL = "https://huggingface.co/gradium/phonon-voices/resolve/main/";
 
 const MODEL_INFO = {
 	mai: "Cloud speech · English and Spanish voices · MP3, WAV, or Opus.",
-	phonon: "Runs on your device · English · First use downloads about 45 MB and caches it in your browser.",
+	phonon: "Runs on your device · 37 English voices · First use downloads the model and caches it in your browser.",
 	kokoro: "Runs on your device · 28 English voices · First use downloads the model and caches it in your browser.",
 };
 const maiVoiceOptions = [...voiceInput.options].map(({ value, text }) => ({ value, text }));
 const kokoroVoices = [
-	"af_heart",
-	"af_alloy",
-	"af_aoede",
-	"af_bella",
-	"af_jessica",
-	"af_kore",
-	"af_nicole",
-	"af_nova",
-	"af_river",
-	"af_sarah",
-	"af_sky",
-	"am_adam",
-	"am_echo",
-	"am_eric",
-	"am_fenrir",
-	"am_liam",
-	"am_michael",
-	"am_onyx",
-	"am_puck",
-	"am_santa",
-	"bf_alice",
-	"bf_emma",
-	"bf_isabella",
-	"bf_lily",
-	"bm_daniel",
-	"bm_fable",
-	"bm_george",
-	"bm_lewis",
+	["af_heart", "Heart", "American English", "Female"],
+	["af_alloy", "Alloy", "American English", "Female"],
+	["af_aoede", "Aoede", "American English", "Female"],
+	["af_bella", "Bella", "American English", "Female"],
+	["af_jessica", "Jessica", "American English", "Female"],
+	["af_kore", "Kore", "American English", "Female"],
+	["af_nicole", "Nicole", "American English", "Female"],
+	["af_nova", "Nova", "American English", "Female"],
+	["af_river", "River", "American English", "Female"],
+	["af_sarah", "Sarah", "American English", "Female"],
+	["af_sky", "Sky", "American English", "Female"],
+	["am_adam", "Adam", "American English", "Male"],
+	["am_echo", "Echo", "American English", "Male"],
+	["am_eric", "Eric", "American English", "Male"],
+	["am_fenrir", "Fenrir", "American English", "Male"],
+	["am_liam", "Liam", "American English", "Male"],
+	["am_michael", "Michael", "American English", "Male"],
+	["am_onyx", "Onyx", "American English", "Male"],
+	["am_puck", "Puck", "American English", "Male"],
+	["am_santa", "Santa", "American English", "Male"],
+	["bf_alice", "Alice", "British English", "Female"],
+	["bf_emma", "Emma", "British English", "Female"],
+	["bf_isabella", "Isabella", "British English", "Female"],
+	["bf_lily", "Lily", "British English", "Female"],
+	["bm_daniel", "Daniel", "British English", "Male"],
+	["bm_fable", "Fable", "British English", "Male"],
+	["bm_george", "George", "British English", "Male"],
+	["bm_lewis", "Lewis", "British English", "Male"],
 ];
 
 workerUrlInput.value = localStorage.getItem("ttsWorkerUrl") ?? DEFAULT_WORKER_URL;
@@ -69,9 +73,11 @@ function updateModelControls() {
 	if (modelInput.value === "mai") {
 		voiceInput.replaceChildren(...maiVoiceOptions.map(({ value, text }) => new Option(text, value)));
 	} else if (modelInput.value === "kokoro") {
-		voiceInput.replaceChildren(...kokoroVoices.map((voice) => new Option(voice, voice)));
+		voiceInput.replaceChildren(
+			...kokoroVoices.map(([id, name, language, gender]) => new Option(`${name} · ${language} · ${gender}`, id)),
+		);
 	} else {
-		voiceInput.replaceChildren(new Option("Default · English", "default"));
+		voiceInput.replaceChildren(new Option("Loading English voices…", ""));
 	}
 	modelNote.textContent = MODEL_INFO[modelInput.value];
 	if (modelInput.value === "phonon") modelNote.textContent += " Phonon supports English only.";
@@ -216,6 +222,7 @@ async function generateOnDevice(model, input, device) {
 		if (localEngine?.close) localEngine.close();
 		localEngine = null;
 		loadedEngineKey = "";
+		registeredPhononVoices.clear();
 		try {
 			if (device === "webgpu" && !navigator.gpu)
 				throw new Error("WebGPU is not available in this browser. Select CPU or use a WebGPU-enabled browser.");
@@ -223,13 +230,23 @@ async function generateOnDevice(model, input, device) {
 				setStatus("Loading Phonon 31M… model files are cached after the first download.");
 				const { PhononTTS } = await import("https://esm.sh/phonon-tts@0.7.0");
 				localEngine = await PhononTTS.load({ lang: "en", device });
-				if (localEngine.voices?.length) {
-					voiceInput.replaceChildren(...localEngine.voices.map((voice) => new Option(voice, voice)));
-					voiceInput.disabled = false;
-				}
+				setStatus("Loading Phonon English voice list…");
+				phononVoiceCatalog = await loadPhononVoiceCatalog();
+				voiceInput.replaceChildren(
+					...phononVoiceCatalog.map(
+						(voice) =>
+							new Option(
+								`${voice.name} · ${formatPhononLocale(voice.locale)} · ${capitalize(voice.gender)}`,
+								voice.name,
+							),
+					),
+				);
+				const savedVoice = localStorage.getItem("ttsPhononVoice");
+				if (phononVoiceCatalog.some((voice) => voice.name === savedVoice)) voiceInput.value = savedVoice;
+				voiceInput.disabled = false;
 			} else {
 				setStatus("Loading Kokoro 82M… model files are cached after the first download.");
-				const { KokoroTTS } = await import("https://esm.sh/kokoro-js@1.2.1");
+				const { KokoroTTS } = await import("https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js");
 				localEngine = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
 					dtype: device === "webgpu" ? "fp32" : "q8",
 					device: device === "webgpu" ? "webgpu" : "wasm",
@@ -244,10 +261,40 @@ async function generateOnDevice(model, input, device) {
 	setStatus(
 		`Generating with ${model === "phonon" ? "Phonon 31M" : "Kokoro 82M"} on ${device === "webgpu" ? "WebGPU" : "CPU"}…`,
 	);
-	if (model === "phonon") return localEngine.synthWav(input);
+	if (model === "phonon") {
+		const voice = phononVoiceCatalog.find(({ name }) => name === voiceInput.value);
+		if (!voice) throw new Error("Choose a Phonon voice before generating speech.");
+		if (!registeredPhononVoices.has(voice.name)) {
+			await localEngine.addVoice(voice.name, new URL(voice.filename, PHONON_VOICE_BASE_URL).toString());
+			registeredPhononVoices.add(voice.name);
+		}
+		return localEngine.synthWav(input, { voice: voice.name });
+	}
 	const audio = await localEngine.generate(input, { voice: voiceInput.value || "af_heart" });
 	return audio.toBlob();
 }
+
+async function loadPhononVoiceCatalog() {
+	const response = await fetch(PHONON_VOICE_CATALOG_URL);
+	if (!response.ok) throw new Error("Could not load Phonon voices. Check your connection and try again.");
+	const rows = (await response.text())
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => JSON.parse(line));
+	return rows.filter((voice) => voice.language === "en" && voice.filename && voice.name);
+}
+
+function formatPhononLocale(locale = "en") {
+	return { "en-us": "US English", "en-gb": "UK English" }[locale.toLowerCase()] || "English";
+}
+
+function capitalize(value = "") {
+	return value ? value[0].toUpperCase() + value.slice(1) : "Voice";
+}
+
+voiceInput.addEventListener("change", () => {
+	if (modelInput.value === "phonon" && voiceInput.value) localStorage.setItem("ttsPhononVoice", voiceInput.value);
+});
 
 window.addEventListener("pagehide", () => {
 	if (currentAudioUrl) URL.revokeObjectURL(currentAudioUrl);
