@@ -266,7 +266,7 @@ async function ensureOnDeviceEngine(model, device) {
 			throw new Error("WebGPU is not available in this browser. Select CPU or use a WebGPU-enabled browser.");
 		if (model === "phonon") {
 			setStatus("Loading Phonon 31M…");
-			const { PhononTTS } = await import("https://esm.sh/phonon-tts@0.7.0");
+			const { PhononTTS } = await import("./assets/vendor/phonon-tts/index.js");
 			setStatus("Loading Phonon English voice list…");
 			phononVoiceCatalog = await loadPhononVoiceCatalog();
 			localEngine = await PhononTTS.load({
