@@ -200,7 +200,7 @@ generateButton.addEventListener("click", async () => {
 			error instanceof TypeError
 				? selectedModel === "mai"
 					? "Could not reach Pollinations. Check your connection or try again later."
-					: "Could not load the on-device model. Check your connection and try again; model files download on first use."
+					: `${error.message || "The on-device model could not start."} Both available backends were tried.`
 				: error.message;
 		setStatus(message, "error");
 	} finally {
@@ -211,28 +211,56 @@ generateButton.addEventListener("click", async () => {
 });
 
 async function generateOnDevice(model, input, device) {
-	await ensureOnDeviceEngine(model, device);
-	setStatus(
-		`Generating with ${model === "phonon" ? "Phonon 31M" : "Kokoro 82M"} on ${device === "webgpu" ? "WebGPU" : "CPU"}…`,
-	);
-	if (model === "phonon") {
-		const voice = phononVoiceCatalog.find(({ name }) => name === voiceInput.value);
-		if (!voice) throw new Error("Choose a Phonon voice before generating speech.");
-		await registerPhononVoice(voice);
-		return localEngine.synthWav(input, { voice: voice.name });
+	const attempts = [device, device === "webgpu" ? "cpu" : "webgpu"];
+	let firstError;
+	for (const [index, attemptDevice] of attempts.entries()) {
+		if (attemptDevice === "webgpu" && !navigator.gpu) continue;
+		try {
+			await ensureOnDeviceEngine(model, attemptDevice);
+			setStatus(
+				`${index ? "Retrying" : "Generating"} with ${model === "phonon" ? "Phonon 31M" : "Kokoro 82M"} on ${attemptDevice === "webgpu" ? "WebGPU" : "CPU"}…`,
+			);
+			let blob;
+			if (model === "phonon") {
+				const voice = phononVoiceCatalog.find(({ name }) => name === voiceInput.value);
+				if (!voice) throw new Error("Choose a Phonon voice before generating speech.");
+				await registerPhononVoice(voice);
+				blob = await localEngine.synthWav(input, { voice: voice.name });
+			} else {
+				const audio = await localEngine.generate(input, { voice: voiceInput.value || "af_heart" });
+				blob = audio.toBlob();
+			}
+			if (index) {
+				deviceInput.value = attemptDevice;
+				localStorage.setItem("ttsDevice", attemptDevice);
+			}
+			return blob;
+		} catch (error) {
+			firstError ??= error;
+			await disposeLocalEngine();
+			if (index === attempts.length - 1) throw error;
+			setStatus(`${model === "phonon" ? "Phonon" : "Kokoro"} could not start on ${attemptDevice === "webgpu" ? "WebGPU" : "CPU"}; trying ${attempts[index + 1] === "webgpu" ? "WebGPU" : "CPU"}…`);
+		}
 	}
-	const audio = await localEngine.generate(input, { voice: voiceInput.value || "af_heart" });
-	return audio.toBlob();
+	throw firstError || new Error("This browser could not start either on-device speech backend.");
+}
+
+async function disposeLocalEngine() {
+	try {
+		if (localEngine?.dispose) await localEngine.dispose();
+		else if (localEngine?.close) await localEngine.close();
+	} catch {
+		// Drop the failed runtime and allow the alternate backend to initialize.
+	}
+	localEngine = null;
+	loadedEngineKey = "";
+	registeredPhononVoices.clear();
 }
 
 async function ensureOnDeviceEngine(model, device) {
 	const engineKey = `${model}:${device}`;
 	if (loadedEngineKey === engineKey) return;
-	if (localEngine?.dispose) await localEngine.dispose();
-	else if (localEngine?.close) await localEngine.close();
-	localEngine = null;
-	loadedEngineKey = "";
-	registeredPhononVoices.clear();
+	await disposeLocalEngine();
 	try {
 		if (device === "webgpu" && !navigator.gpu)
 			throw new Error("WebGPU is not available in this browser. Select CPU or use a WebGPU-enabled browser.");
