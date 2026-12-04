@@ -317,7 +317,12 @@ function installKokoroAssetFetch() {
 		const markerIndex = requestUrl.indexOf(marker);
 		if (markerIndex < 0) return nativeFetch(input, init);
 		const modelPath = requestUrl.slice(markerIndex + marker.length);
-		return nativeFetch(new URL(modelPath, KOKORO_ASSET_ROOT), init);
+		const assetUrl = new URL(modelPath, KOKORO_ASSET_ROOT);
+		if (modelPath === "voices/af_heart.bin") assetUrl.searchParams.set("v", "heart-1");
+		return nativeFetch(assetUrl, init).then((response) => {
+			if (!response.ok) throw new Error(`Kokoro asset ${modelPath} returned HTTP ${response.status}.`);
+			return response;
+		});
 	};
 	window.kokoroAssetFetchInstalled = true;
 }
